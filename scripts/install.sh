@@ -5,7 +5,7 @@ set -euo pipefail
 # Usage: ./scripts/install.sh [bar-section]   (default: right)
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-plugin_id="crueber.opencode-usage"
+plugin_id="pizza.dirty.opencode-usage"
 section="${1:-right}"
 dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$plugin_id"
 

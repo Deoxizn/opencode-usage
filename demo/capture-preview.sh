@@ -26,7 +26,7 @@ set -euo pipefail
 umask 077
 
 repo_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-plugin=crueber.opencode-usage
+plugin=pizza.dirty.opencode-usage
 shim="$repo_dir/demo/opencode-demo"
 config_home=${XDG_CONFIG_HOME:-$HOME/.config}
 cache_home=${XDG_CACHE_HOME:-$HOME/.cache}

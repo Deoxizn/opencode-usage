@@ -17,18 +17,18 @@ import "Model.js" as Model
 // once with `--standalone`, which starts a private server for the request.
 Panel {
   id: root
-  moduleName: "crueber.opencode-usage"
+  moduleName: "pizza.dirty.opencode-usage"
   ipcTarget: "opencode-usage"
   manageIpc: false
   // The custom ShellIpc below owns the target. `omarchy-shell shell toggle
-  // crueber.opencode-usage` also routes here through the bar's summon path.
+  // pizza.dirty.opencode-usage` also routes here through the bar's summon path.
 
   // ------------------------------------------------------------------ theme
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
-  readonly property color track: Style.selectedFillFor(foreground, Color.accent)
+  readonly property color track: Style.selectedFillFor(foreground, Commons.Color.accent)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
   readonly property bool vertical: bar ? bar.vertical : false
 

@@ -1,6 +1,6 @@
 # OpenCode Go Usage
 
-[![validate](https://github.com/crueber/omarchy-plugin-opencode-usage/actions/workflows/validate.yml/badge.svg)](https://github.com/crueber/omarchy-plugin-opencode-usage/actions/workflows/validate.yml)
+[![validate](https://github.com/Deoxizn/opencode-usage/actions/workflows/validate.yml/badge.svg)](https://github.com/Deoxizn/opencode-usage/actions/workflows/validate.yml)
 
 An Omarchy bar widget for your OpenCode Go allowance. It draws the OpenCode
 mark in the bar with three small meters — 5-hour session, week, and month — and
@@ -57,27 +57,27 @@ invents an amount when the API does not report one.
 Install it the standard Omarchy way:
 
 ```bash
-omarchy plugin add https://github.com/crueber/omarchy-plugin-opencode-usage --enable
+omarchy plugin add https://github.com/Deoxizn/opencode-usage --enable
 ```
 
 Or clone the repo and run the installer, which also places the widget in the
 right bar section:
 
 ```bash
-git clone https://github.com/crueber/omarchy-plugin-opencode-usage.git
-cd omarchy-plugin-opencode-usage
+git clone https://github.com/Deoxizn/opencode-usage.git
+cd opencode-usage
 ./scripts/install.sh
 ```
 
 The installer copies the runtime files to
-`~/.config/omarchy/plugins/crueber.opencode-usage/`, validates the manifest, and
+`~/.config/omarchy/plugins/pizza.dirty.opencode-usage/`, validates the manifest, and
 enables the widget in the right bar section. Pass another section as the first
 argument (`left`, `centerBegin`, `center`, `centerEnd`, `right`).
 
 To place it beside another widget after installing:
 
 ```bash
-omarchy plugin enable crueber.opencode-usage --section right --after nino.tailscale
+omarchy plugin enable pizza.dirty.opencode-usage --section right --after nino.tailscale
 ```
 
 The widget hot-reloads when files are saved. If the popup keeps showing an old
@@ -95,15 +95,15 @@ build after a change, restart the shell once with `omarchy restart shell`.
 Disable and remove the widget, then clear its cache:
 
 ```bash
-omarchy plugin disable crueber.opencode-usage
-omarchy plugin remove crueber.opencode-usage
+omarchy plugin disable pizza.dirty.opencode-usage
+omarchy plugin remove pizza.dirty.opencode-usage
 rm -rf ~/.cache/opencode-usage
 ```
 
 `omarchy plugin remove` deletes the plugin directory after disabling it. The
 `rm` is optional — it only discards the cached response, so the last numbers do
 not linger on disk. The plugin writes nothing outside
-`~/.config/omarchy/plugins/crueber.opencode-usage/` and
+`~/.config/omarchy/plugins/pizza.dirty.opencode-usage/` and
 `~/.cache/opencode-usage/`; the bar layout itself lives in `shell.json` and is
 managed by Omarchy. A clone of this repository can be deleted as well.
 
@@ -153,7 +153,7 @@ on its next check.
 ## Development
 
 This repository is the source of truth; the live plugin is
-`~/.config/omarchy/plugins/crueber.opencode-usage/` and should be updated with
+`~/.config/omarchy/plugins/pizza.dirty.opencode-usage/` and should be updated with
 `./scripts/install.sh` rather than editing in place. `AGENTS.md` documents the
 architecture invariants (fetch gate, cache schema, leader election, text
 safety) for anyone — human or agent — changing the plugin.
@@ -190,8 +190,8 @@ Settings live inline on the widget's `shell.json` entry and are described in
 For example:
 
 ```bash
-omarchy bar set crueber.opencode-usage refreshIntervalSec 300
-omarchy bar set crueber.opencode-usage barStyle text
+omarchy bar set pizza.dirty.opencode-usage refreshIntervalSec 300
+omarchy bar set pizza.dirty.opencode-usage barStyle text
 ```
 
 ## Requirements and dependencies

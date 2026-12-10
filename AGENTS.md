@@ -19,27 +19,15 @@ OpenCode Go Usage — an Omarchy shell bar widget for OpenCode Go limits
 ## Source and deploy
 
 - Source of truth: this repository.
-- Live copy: `~/.config/omarchy/plugins/crueber.opencode-usage/`.
+- Live copy: `~/.config/omarchy/plugins/pizza.dirty.opencode-usage/`.
 - Deploy with `./scripts/install.sh`; it copies the runtime files, validates the
   manifest, rescans plugins, and enables the widget if needed.
 - Do **not** put a `.git` directory inside the live plugin folder. Quickshell
   watches that tree and a git checkout can trigger reload races. Keep the repo
   here and copy files in.
-- GitHub `crueber/omarchy-plugin-opencode-usage` is the push target. The
-  Forgejo repo `git.packden.us/crueber/omarchy-plugin-opencode-usage` is a
-  read-only daily pull mirror; do not push to it.
-
-The mirror was created with tea:
-
-```bash
-tea repos migrate --login git.packden.us \
-  --name omarchy-plugin-opencode-usage --owner crueber \
-  --clone-url https://github.com/crueber/omarchy-plugin-opencode-usage.git \
-  --service git --mirror --mirror-interval 24h0m0s
-```
-
-Force a sync with `POST /api/v1/repos/crueber/omarchy-plugin-opencode-usage/mirror-sync`
-on the Forgejo API; otherwise it pulls once a day.
+- GitHub `Deoxizn/opencode-usage` is the push target. Forked from
+  `crueber/omarchy-plugin-opencode-usage` (MIT); upstream attribution is kept
+  in LICENSE and CHANGELOG.md.
 
 ## Invariants
 
@@ -69,12 +57,12 @@ on the Forgejo API; otherwise it pulls once a day.
 ## Testing
 
 - `./scripts/validate.sh` — manifest and file presence.
-- `omarchy plugin validate ~/.config/omarchy/plugins/crueber.opencode-usage`
+- `omarchy plugin validate ~/.config/omarchy/plugins/pizza.dirty.opencode-usage`
 - Restart before judging QML changes: `omarchy restart shell` (the plugin file
   watcher reloads unreliable; stale panels are a known artifact).
 - IPC: `omarchy-shell opencode-usage text` and `omarchy-shell
   opencode-usage refresh`; shell summon: `omarchy-shell shell toggle
-  crueber.opencode-usage`.
+  pizza.dirty.opencode-usage`.
 - Logs: `journalctl --user -t omarchy-shell --since "-2 min" | grep -i opencode`.
 - Cache checks: note `attemptedAt` in `~/.cache/opencode-usage/usage.json`,
   restart the shell, and confirm it did not change. Delete the cache to force
