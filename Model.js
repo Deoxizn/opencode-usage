@@ -259,6 +259,52 @@ function parseStats(raw) {
   }
 }
 
+// Per-model token totals from helpers/collector. The collector scans local
+// session stores only (omp/pi JSONL, opencode v2/v1 SQLite, Hermes state.db)
+// and prints one JSON record; it never touches credentials.
+function parseModels(raw) {
+  var obj = parseJson(raw)
+  if (!obj || typeof obj !== "object") return null
+  if (!Array.isArray(obj.models)) return null
+  var out = []
+  for (var i = 0; i < obj.models.length && out.length < 12; i++) {
+    var row = obj.models[i]
+    if (!row || typeof row !== "object") continue
+    var total = number(row.total)
+    if (total === null || total <= 0) continue
+    out.push({
+      client: text(row.client, 40),
+      model: text(row.model, 80),
+      input: number(row.input) || 0,
+      output: number(row.output) || 0,
+      cacheRead: number(row.cacheRead) || 0,
+      cacheWrite: number(row.cacheWrite) || 0,
+      total: total
+    })
+  }
+  var totals = obj.totals && typeof obj.totals === "object" ? obj.totals : null
+  var today = obj.today && typeof obj.today === "object" ? obj.today : null
+  var sources = []
+  if (Array.isArray(obj.sources)) {
+    for (var j = 0; j < obj.sources.length; j++) {
+      var s = obj.sources[j]
+      if (!s || typeof s !== "object") continue
+      sources.push({
+        id: text(s.id, 40),
+        present: s.present === true,
+        messages: number(s.messages) || 0,
+        tokens: number(s.tokens) || 0
+      })
+    }
+  }
+  return {
+    models: out,
+    total: totals ? (number(totals.tokens) || 0) : 0,
+    today: today ? (number(today.tokens) || 0) : 0,
+    sources: sources
+  }
+}
+
 // Single-quote a value for /bin/sh. Only used for the user's own configured
 // executable path, never for data from the network.
 function shellQuote(value) {

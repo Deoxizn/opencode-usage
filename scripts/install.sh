@@ -14,8 +14,8 @@ command -v omarchy >/dev/null 2>&1 || {
   exit 1
 }
 
-install -d "$dest"
-for file in manifest.json Panel.qml OpencodeMark.qml Model.js README.md LICENSE preview.png; do
+install -d "$dest" "$dest/helpers"
+for file in manifest.json Panel.qml OpencodeMark.qml Model.js helpers/collector README.md LICENSE preview.png; do
   install -m 0644 "$repo_dir/$file" "$dest/$file"
 done
 

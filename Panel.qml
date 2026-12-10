@@ -27,6 +27,7 @@ Panel {
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  readonly property color accent: Commons.Color.accent
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property color track: Style.selectedFillFor(foreground, Commons.Color.accent)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -44,6 +45,7 @@ Panel {
   readonly property bool showWeekly: setting("showWeekly", true) !== false
   readonly property bool showMonthly: setting("showMonthly", true) !== false
   readonly property bool showLocalStats: setting("showLocalStats", true) !== false
+  readonly property bool showModelBreakdown: setting("showModelBreakdown", true) !== false
   readonly property string warningColor: String(setting("warningColor", "#f67400"))
   readonly property string criticalColor: String(setting("criticalColor", ""))
   readonly property string opencodeCommand: String(setting("opencodeCommand", ""))
@@ -67,6 +69,91 @@ Panel {
 
   property var stats: null
   property double lastStatsMs: 0
+
+  // Per-model token totals from helpers/collector, which scans local session
+  // stores (opencode, omp/pi, Hermes) and prints one JSON record. The
+  // collector never touches credentials; limits still come from the local
+  // OpenCode API above.
+  readonly property string collectorPath: decodeURIComponent(
+    Qt.resolvedUrl("helpers/collector").toString().replace(/^file:\/\//, ""))
+
+  property var modelReport: null
+  property double lastModelsMs: 0
+
+  // Five named wedges plus "other"; more than that turns a 150px ring into
+  // confetti.
+  readonly property int donutSlices: 5
+
+  // The same model id can arrive from more than one client (omp and opencode
+  // both run the same model), so fold those into one row and let the tooltip
+  // say which clients fed it.
+  readonly property var modelsByName: {
+    var all = root.modelReport ? root.modelReport.models : []
+    var byName = ({})
+    var order = []
+    for (var i = 0; i < all.length; i++) {
+      var row = all[i]
+      var name = String(row.model || "unknown")
+      var entry = byName[name]
+      if (!entry) {
+        entry = byName[name] = {
+          label: name, total: 0, input: 0, output: 0,
+          cacheRead: 0, cacheWrite: 0, clients: []
+        }
+        order.push(name)
+      }
+      entry.total += Number(row.total || 0)
+      entry.input += Number(row.input || 0)
+      entry.output += Number(row.output || 0)
+      entry.cacheRead += Number(row.cacheRead || 0)
+      entry.cacheWrite += Number(row.cacheWrite || 0)
+      var client = String(row.client || "")
+      if (client !== "" && entry.clients.indexOf(client) < 0) entry.clients.push(client)
+    }
+    order.sort(function(a, b) { return byName[b].total - byName[a].total })
+    var out = []
+    for (var k = 0; k < order.length; k++) out.push(byName[order[k]])
+    return out
+  }
+
+  readonly property real modelTotal: {
+    var sum = 0
+    for (var i = 0; i < root.modelsByName.length; i++) sum += Number(root.modelsByName[i].total || 0)
+    return sum
+  }
+
+  // Wedges and legend rows come from one list so they can never disagree: the
+  // five heaviest models, then an honest "other" for the remainder.
+  readonly property var slices: {
+    var top = root.modelsByName.slice(0, root.donutSlices)
+    var total = root.modelTotal
+    var out = []
+    var used = 0
+    for (var i = 0; i < top.length; i++) {
+      var tokens = Number(top[i].total || 0)
+      used += tokens
+      out.push({
+        label: top[i].label,
+        total: tokens,
+        share: total > 0 ? tokens / total : 0,
+        color: root.sliceColor(i),
+        tooltip: root.aggregateTooltip(top[i])
+      })
+    }
+    var rest = total - used
+    if (rest > 0) {
+      var hidden = root.modelsByName.length - top.length
+      out.push({
+        label: "other",
+        total: rest,
+        share: rest / total,
+        color: root.dim,
+        tooltip: Model.formatCount(rest) + " tokens outside the top five ("
+          + hidden + (hidden === 1 ? " model)" : " models)")
+      })
+    }
+    return out
+  }
 
   property bool cacheLoadAttempted: false
   property bool settingsReady: false
@@ -124,6 +211,41 @@ Panel {
     if (state === "critical") return criticalColor !== "" ? criticalColor : urgent
     if (state === "warning") return warningColor !== "" ? warningColor : foreground
     return foreground
+  }
+
+  // Donut wedges step around the accent's hue and lightness instead of fading
+  // its alpha: alpha over a dark panel collapses into one indistinguishable
+  // blue.
+  function sliceColor(index) {
+    var accent = root.accent
+    var hue = (accent.hslHue + index * 0.055) % 1.0
+    var saturation = Math.max(0.3, accent.hslSaturation * (1 - index * 0.08))
+    var lightness = Math.min(0.82, Math.max(0.34, accent.hslLightness * (1 - index * 0.11)))
+    return Qt.hsla(hue, saturation, lightness, 1)
+  }
+
+  function shareLabel(share) {
+    var percent = Number(share || 0) * 100
+    if (percent <= 0) return "0%"
+    if (percent < 1) return "<1%"
+    return Math.round(percent) + "%"
+  }
+
+  function aggregateTooltip(row) {
+    var clients = row.clients || []
+    return "in " + Model.formatCount(row.input) + " · out " + Model.formatCount(row.output)
+      + " · cache read " + Model.formatCount(row.cacheRead) + " · cache write " + Model.formatCount(row.cacheWrite)
+      + (clients.length > 0 ? " · via " + clients.join(" + ") : "")
+  }
+
+  function sourceSummary() {
+    var parts = []
+    var sources = root.modelReport ? root.modelReport.sources : []
+    for (var i = 0; i < sources.length; i++) {
+      if (!sources[i].present) continue
+      parts.push(String(sources[i].id) + " " + Model.formatCount(sources[i].tokens))
+    }
+    return parts.join(" · ")
   }
 
   // Absolute reset clock beside the countdown. Same-day resets only need the
@@ -453,6 +575,39 @@ Panel {
     }
   }
 
+  // Per-model scan. Runs on the same popup-open cadence as the stats above,
+  // never on the bar poll: a local file read is cheap but pointless while
+  // closed. The collector is stdlib Python and writes nothing.
+  function runModels() {
+    if (!showModelBreakdown || modelsProc.running) return
+    modelsProc.command = ["/usr/bin/timeout", "20", "python3", root.collectorPath]
+    modelsProc.running = true
+  }
+
+  Process {
+    id: modelsProc
+    running: false
+
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parsed = Model.parseModels(text)
+        if (parsed !== null) {
+          root.modelReport = parsed
+          root.lastModelsMs = Date.now()
+        }
+      }
+    }
+
+    // Per-source failures are reported on stderr while the record still
+    // carries every source that did work, so stderr is diagnostic only: a
+    // bad parse, not stderr, is what hides the section.
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (text.trim() !== "") console.warn("opencode-usage", text.trim())
+    }
+  }
+
   // One-shot, re-armed after every result. Its interval is derived from the
   // cache timestamps, so a restart inherits the previous process's schedule.
   Timer {
@@ -504,7 +659,10 @@ Panel {
     interval: 300000
     running: root.opened
     repeat: true
-    onTriggered: root.runStats()
+    onTriggered: {
+      root.runStats()
+      root.runModels()
+    }
   }
 
   onOpenedChanged: if (opened) {
@@ -516,6 +674,7 @@ Panel {
       else if (root.lastFetchMs > 0 && Date.now() - root.lastFetchMs > root.refreshIntervalSec * 1000) root.requestFetch("auto")
     }
     if (showLocalStats && Date.now() - lastStatsMs > 300000) runStats()
+    if (showModelBreakdown && Date.now() - lastModelsMs > 300000) runModels()
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
@@ -828,6 +987,55 @@ Panel {
             }
           }
 
+          Column {
+            visible: root.showModelBreakdown && root.modelReport !== null && root.modelsByName.length > 0
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSeparator {
+              foreground: root.foreground
+            }
+
+            PanelSectionHeader {
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              text: "Tokens by model"
+            }
+
+            Donut {
+              width: parent.width
+              slices: root.slices
+              caption: Model.formatCount(root.modelTotal)
+              subcaption: root.modelsByName.length + (root.modelsByName.length === 1 ? " model" : " models")
+            }
+
+            Repeater {
+              model: root.slices
+
+              ShareRow {
+                required property var modelData
+                width: parent.width
+                label: modelData.label
+                total: modelData.total
+                share: modelData.share
+                swatch: modelData.color
+                tooltip: modelData.tooltip
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              visible: root.sourceSummary() !== ""
+              width: parent.width
+              text: root.sourceSummary()
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+            }
+          }
+
           Text {
             textFormat: Text.PlainText
             width: parent.width
@@ -1008,6 +1216,150 @@ Panel {
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
       elide: Text.ElideRight
+    }
+  }
+
+  // Token share as a ring plus a centred total. Canvas rather than Shape:
+  // the wedges are painted once per data change, and Canvas is already used
+  // elsewhere in the shell so nothing new has to resolve at load time.
+  component Donut: Item {
+    id: donut
+    property var slices: []
+    property string caption: ""
+    property string subcaption: ""
+
+    implicitHeight: Style.space(150)
+
+    readonly property real ringSize: {
+      var limit = Math.max(0, Math.min(width, implicitHeight) - Style.space(8))
+      return limit > 0 ? limit : 0
+    }
+
+    Canvas {
+      id: ring
+      anchors.horizontalCenter: parent.horizontalCenter
+      anchors.top: parent.top
+      width: donut.ringSize
+      height: donut.ringSize
+
+      Connections {
+        target: donut
+        function onSlicesChanged() { ring.requestPaint() }
+      }
+
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+      Component.onCompleted: requestPaint()
+
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        var size = Math.min(width, height)
+        if (!(size > 0)) return
+        var thickness = Math.max(6, size * 0.15)
+        var radius = (size - thickness) / 2
+        var middle = size / 2
+        var start = -Math.PI / 2
+        ctx.lineWidth = thickness
+        ctx.lineCap = "butt"
+        for (var i = 0; i < donut.slices.length; i++) {
+          var sweep = Math.max(0, Number(donut.slices[i].share) || 0) * Math.PI * 2
+          if (!(sweep > 0)) continue
+          ctx.beginPath()
+          ctx.strokeStyle = String(donut.slices[i].color)
+          ctx.arc(middle, middle, radius, start, start + sweep)
+          ctx.stroke()
+          start += sweep
+        }
+      }
+    }
+
+    Column {
+      anchors.centerIn: ring
+      spacing: 0
+
+      Text {
+        width: ring.width
+        textFormat: Text.PlainText
+        text: donut.caption
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.subtitle
+        font.weight: Font.DemiBold
+        horizontalAlignment: Text.AlignHCenter
+      }
+
+      Text {
+        width: ring.width
+        textFormat: Text.PlainText
+        text: donut.subcaption
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        horizontalAlignment: Text.AlignHCenter
+      }
+    }
+  }
+
+  // Legend row for one wedge: swatch, model, share and total. Hovering shows
+  // the in/out/cache split and which clients fed the row.
+  component ShareRow: Item {
+    id: shareRow
+    property string label: ""
+    property real total: 0
+    property real share: 0
+    property color swatch: root.accent
+    property string tooltip: ""
+
+    implicitHeight: Math.max(swatchItem.height, nameText.implicitHeight, valueText.implicitHeight)
+      + Style.space(10)
+
+    Rectangle {
+      id: swatchItem
+      width: Style.space(7)
+      height: width
+      radius: width / 2
+      color: shareRow.swatch
+      anchors.left: parent.left
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    Text {
+      id: nameText
+      textFormat: Text.PlainText
+      anchors.left: swatchItem.right
+      anchors.leftMargin: Style.space(8)
+      anchors.right: valueText.left
+      anchors.rightMargin: Style.space(8)
+      anchors.verticalCenter: parent.verticalCenter
+      text: shareRow.label
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+      elide: Text.ElideRight
+    }
+
+    Text {
+      id: valueText
+      textFormat: Text.PlainText
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      text: Model.formatCount(shareRow.total) + "  " + root.shareLabel(shareRow.share)
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
+    MouseArea {
+      id: hover
+      anchors.fill: parent
+      hoverEnabled: true
+      acceptedButtons: Qt.NoButton
+    }
+
+    PanelToolTip {
+      visible: hover.containsMouse && shareRow.tooltip !== ""
+      text: shareRow.tooltip
     }
   }
 }

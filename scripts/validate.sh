@@ -19,12 +19,18 @@ jq -e '
 ' manifest.json >/dev/null
 
 entry=$(jq -r '.entryPoints.barWidget' manifest.json)
-for file in "$entry" OpencodeMark.qml Model.js README.md LICENSE preview.png; do
+for file in "$entry" OpencodeMark.qml Model.js helpers/collector README.md LICENSE preview.png; do
   test -f "$file" || {
     echo "missing required file: $file" >&2
     exit 1
   }
 done
+
+# The collector is stdlib Python; a syntax error here would blank the
+# per-model section on every machine. Compile without writing a .pyc.
+if command -v python3 >/dev/null 2>&1; then
+  python3 -c "compile(open('helpers/collector').read(), 'helpers/collector', 'exec')"
+fi
 
 # The full schema check needs an Omarchy install; CI only runs the checks above.
 if command -v omarchy >/dev/null 2>&1; then

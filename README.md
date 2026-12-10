@@ -4,8 +4,8 @@
 
 An Omarchy bar widget for your OpenCode Go allowance. It draws the OpenCode
 mark in the bar with three small meters — 5-hour session, week, and month — and
-opens a popup with percentages, reset countdowns, Console budgets, and local
-activity.
+opens a popup with percentages, reset countdowns, Console budgets, local
+activity, and tokens by model.
 
 ![OpenCode mark and three limit meters in the Omarchy bar](screenshots/bar.png)
 
@@ -41,6 +41,10 @@ In the popup:
 - **Console budgets**, when the workspace has any
 - **Local activity · 30 days**: prompts, sessions, tokens, and estimated cost
   from your local OpenCode history (`opencode stats --json`)
+- **Tokens by model**: a donut and legend of token share per model, from a
+  scan of local session stores (`helpers/collector`, stdlib Python) — opencode,
+  omp/pi, and Hermes. Model names and token totals only, never message text,
+  and no credentials are read
 - links to your Console usage page, and a refresh action
 
 ### Credits and balance
@@ -150,6 +154,10 @@ Nothing else — no prompts, session content, message text, or file paths.
 Delete the file or the directory at any time to clear it; the widget re-fetches
 on its next check.
 
+The per-model scan (`helpers/collector`) reads token counts from local session
+stores — model names and token totals only, never message text — and writes
+nothing to disk. It never reads, copies, or stores your OpenCode credentials.
+
 ## Development
 
 This repository is the source of truth; the live plugin is
@@ -185,6 +193,7 @@ Settings live inline on the widget's `shell.json` entry and are described in
 | `criticalColor` | `""` | Empty uses the theme urgent colour |
 | `opencodeCommand` | `""` | Optional path to the `opencode` binary |
 | `showLocalStats` | `true` | Show local activity in the popup |
+| `showModelBreakdown` | `true` | Show tokens by model in the popup |
 | `onRightClick` | `""` | Optional shell command |
 
 For example:
@@ -203,7 +212,8 @@ omarchy bar set pizza.dirty.opencode-usage barStyle text
 
 Nothing else is required: no API key, no extra packages, no service of its own,
 no elevated privileges, and no network access beyond the local `opencode` CLI.
-The helper scripts use the tools Omarchy already ships (`bash`, `jq`).
+The helper scripts use the tools Omarchy already ships (`bash`, `jq`, and
+`python3` for the per-model scan).
 
 ## Licence
 

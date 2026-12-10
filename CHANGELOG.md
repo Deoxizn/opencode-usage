@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add a tokens-by-model section to the popup: a donut and legend of token
+  share per model, from `helpers/collector`, a stdlib Python scan of local
+  session stores (opencode, omp/pi, Hermes). The collector is adapted from
+  amergrgic/omarchy-opencode-usage (MIT); its limits half was removed — this
+  fork gets limits from the local OpenCode API and the collector never reads
+  credentials. Toggle with the new `showModelBreakdown` setting (default on).
 - Document that Console credits/balance are not exposed by the local OpenCode
   API; the popup continues to show Console budgets only.
 - README: add removal steps, explicit requirements/dependencies, and a privacy

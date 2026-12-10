@@ -9,6 +9,10 @@ OpenCode Go Usage — an Omarchy shell bar widget for OpenCode Go limits
 - `Panel.qml` — bar widget and popup; owns lifecycle, fetching, and cache wiring.
 - `OpencodeMark.qml` — the OpenCode mark drawn as QML rectangles.
 - `Model.js` — pure parsing, formatting, cache, and poll-coordination helpers.
+- `helpers/collector` — stdlib Python scan of local session stores (opencode,
+  omp/pi, Hermes) for per-model token totals. Adapted from
+  amergrgic/omarchy-opencode-usage (MIT); its limits half was removed, this
+  fork gets limits from the local OpenCode API, and it never reads credentials.
 - `preview.png`, `screenshots/bar.png` — README images.
 - `scripts/install.sh` — deploy to the live plugin directory.
 - `scripts/validate.sh` — manifest + required-file check used by CI.
@@ -33,7 +37,9 @@ OpenCode Go Usage — an Omarchy shell bar widget for OpenCode Go limits
 
 1. **No API keys.** Data comes from the installed OpenCode service:
    `opencode api GET /api/experimental/usage/limits`. A failure retries once
-   with `--standalone`. Never read or copy `auth.json` into this repo.
+   with `--standalone`. Never read or copy `auth.json` into this repo. The
+   per-model collector (`helpers/collector`) reads local session stores only
+   and never reads `auth.json` or any credential, and it writes nothing.
 2. **One fetch choke point.** Scheduled polls, panel opens, middle click, `r`,
    and IPC all go through `requestFetch()`. Do not spawn `fetchProc` elsewhere;
    that bypasses the 60 s automatic / 30 s manual floors.

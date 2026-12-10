@@ -1,0 +1,329 @@
+#!/usr/bin/python3
+# omarchy:summary=Print per-model OpenCode token totals as JSON
+# omarchy:hidden=true
+"""Scan local session stores for per-model OpenCode token totals.
+
+Adapted from the collector in amergrgic/omarchy-opencode-usage (MIT,
+Copyright (c) 2026 Amer Grgic). The upstream collector also fetched Go
+limits from the OpenCode web endpoint using a key read from auth.json or
+opencode.db; that half is removed here. This fork gets its limits from the
+local OpenCode API instead, and this script never reads auth.json or any
+credential. It only reads token counts out of local session stores:
+
+* omp/pi JSONL transcripts,
+* the opencode v2 ``session_message`` projection,
+* the legacy opencode v1 ``message`` table (opencode-crew and friends),
+* Hermes' ``state.db``.
+
+Only ``opencode*`` providers are counted, so a Claude or Codex session that
+happens to run through the same client stays out. The script writes nothing;
+it prints one JSON record on stdout and diagnostics on stderr.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+SCHEMA_VERSION = 1
+PROVIDER_PREFIX = "opencode"
+MAX_ROWS = 200_000
+
+
+def xdg_data_home() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+
+
+def int_or_zero(value: Any) -> int:
+    if type(value) is int:
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return 0
+
+
+def day_from(value: Any) -> str:
+    """Local date for an epoch-ms/epoch-s/ISO timestamp; today when unusable."""
+    if isinstance(value, str) and value:
+        text = value.strip().replace("Z", "+00:00")
+        try:
+            parsed = dt.datetime.fromisoformat(text)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=dt.timezone.utc)
+            return parsed.astimezone().strftime("%Y-%m-%d")
+        except ValueError:
+            return dt.datetime.now().strftime("%Y-%m-%d")
+    if isinstance(value, (int, float)) and value > 0:
+        seconds = value / 1000.0 if value > 1e11 else float(value)
+        try:
+            return dt.datetime.fromtimestamp(seconds).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, ValueError):
+            pass
+    return dt.datetime.now().strftime("%Y-%m-%d")
+
+
+def token_bucket() -> dict:
+    return {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+
+
+class Scan:
+    """Per-model token totals, accumulated across sources."""
+
+    def __init__(self) -> None:
+        self.models: dict[str, dict] = {}
+        self.days: dict[str, int] = {}
+        self.sessions: set[str] = set()
+        self.messages = 0
+        self.today = dt.datetime.now().strftime("%Y-%m-%d")
+        self.sources: dict[str, dict] = {}
+
+    def source(self, name: str) -> dict:
+        return self.sources.setdefault(name, {"id": name, "present": False, "messages": 0, "tokens": 0})
+
+    def add(self, client: str, model: str, day: str, tokens: dict, session: str,
+            total: Optional[int] = None) -> None:
+        counted = total if total and total > 0 else (
+            tokens["input"] + tokens["output"] + tokens["cacheRead"] + tokens["cacheWrite"])
+        if counted <= 0:
+            return
+        name = (model or "unknown").rstrip("/").split("/")[-1][:80] or "unknown"
+        key = f"{client}\0{name}"
+        bucket = self.models.get(key)
+        if bucket is None:
+            bucket = self.models[key] = {"client": client, "model": name, **token_bucket(), "total": 0}
+        bucket["input"] += tokens["input"]
+        bucket["output"] += tokens["output"]
+        bucket["cacheRead"] += tokens["cacheRead"]
+        bucket["cacheWrite"] += tokens["cacheWrite"]
+        bucket["total"] += counted
+        self.days[day] = self.days.get(day, 0) + counted
+        if session:
+            self.sessions.add(session)
+        self.messages += 1
+        entry = self.sources.get(client)
+        if entry is not None:
+            entry["present"] = True
+            entry["messages"] += 1
+            entry["tokens"] += counted
+
+    def record(self) -> dict:
+        models = sorted(self.models.values(), key=lambda row: row["total"], reverse=True)
+        return {
+            "schemaVersion": SCHEMA_VERSION,
+            "id": "opencode-models",
+            "updatedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "today": {"tokens": self.days.get(self.today, 0)},
+            "models": models[:12],
+            "totals": {
+                "tokens": sum(row["total"] for row in models),
+                "messages": self.messages,
+                "sessions": len(self.sessions),
+                "activeDays": len(self.days),
+            },
+            "sources": sorted(self.sources.values(), key=lambda entry: entry["id"]),
+        }
+
+
+# ------------------------------------------------------------------- sources
+
+def is_opencode_provider(value: Any) -> bool:
+    return isinstance(value, str) and value.lower().startswith(PROVIDER_PREFIX)
+
+
+def jsonl_sources(scan: Scan) -> None:
+    """omp/pi transcripts: one assistant message per line, usage on the message."""
+
+    roots = [Path.home() / ".pi" / "agent" / "sessions",
+             Path.home() / ".omp" / "agent" / "sessions"]
+    scan.source("omp")
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.jsonl"):
+            try:
+                handle = path.open("r", encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            with handle:
+                for number, line in enumerate(handle, 1):
+                    if '"usage"' not in line or '"assistant"' not in line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                        if entry.get("type") != "message":
+                            continue
+                        message = entry.get("message")
+                        if not isinstance(message, dict) or message.get("role") != "assistant":
+                            continue
+                        provider = message.get("provider")
+                        if not is_opencode_provider(provider):
+                            continue
+                        identity = f"{path}:{entry.get('id') or number}"
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        usage = message.get("usage")
+                        if not isinstance(usage, dict):
+                            continue
+                        tokens = {
+                            "input": int_or_zero(usage.get("input")),
+                            "output": int_or_zero(usage.get("output")),
+                            "cacheRead": int_or_zero(usage.get("cacheRead")),
+                            "cacheWrite": int_or_zero(usage.get("cacheWrite")),
+                        }
+                        scan.add("omp", str(message.get("model") or ""),
+                                 day_from(entry.get("timestamp") or message.get("timestamp")),
+                                 tokens, str(path), total=int_or_zero(usage.get("totalTokens")))
+                    except (ValueError, TypeError):
+                        continue
+
+
+def _v2_tokens(entry: dict) -> dict:
+    tokens = entry.get("tokens") if isinstance(entry.get("tokens"), dict) else {}
+    cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+    output = int_or_zero(tokens.get("output")) + int_or_zero(tokens.get("reasoning"))
+    return {"input": int_or_zero(tokens.get("input")), "output": output,
+            "cacheRead": int_or_zero(cache.get("read")),
+            "cacheWrite": int_or_zero(cache.get("write"))}
+
+
+def _entry_provider(entry: dict) -> str:
+    model = entry.get("model") if isinstance(entry.get("model"), dict) else {}
+    for value in (model.get("providerID"), entry.get("providerID")):
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def _entry_model(entry: dict) -> str:
+    model = entry.get("model") if isinstance(entry.get("model"), dict) else {}
+    for value in (model.get("id"), entry.get("modelID")):
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def opencode_v2(scan: Scan) -> None:
+    db = xdg_data_home() / "opencode" / "opencode.db"
+    scan.source("opencode")
+    if not db.is_file():
+        return
+    try:
+        conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+    except (OSError, sqlite3.Error):
+        return
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        rows = conn.execute(
+            "SELECT session_id, data FROM session_message WHERE type = 'assistant' LIMIT ?",
+            (MAX_ROWS,)).fetchall()
+    except sqlite3.Error:
+        return
+    finally:
+        conn.close()
+    for session_id, raw in rows:
+        if not isinstance(raw, str) or len(raw) > 1 << 20:
+            continue
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not is_opencode_provider(_entry_provider(entry)):
+            continue
+        created = entry.get("time") if isinstance(entry.get("time"), dict) else {}
+        scan.add("opencode", _entry_model(entry), day_from(created.get("created")),
+                 _v2_tokens(entry), f"opencode:{session_id}")
+
+
+def opencode_v1(scan: Scan) -> None:
+    """opencode v1 forks (crew/kirocrew) keep a flat `message` table."""
+    pattern = xdg_data_home().glob("opencode*/*.db")
+    for db in pattern:
+        if not db.is_file():
+            continue
+        scan.source("opencode-v1")
+        try:
+            conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+        except (OSError, sqlite3.Error):
+            continue
+        try:
+            conn.execute("PRAGMA query_only = ON")
+            rows = conn.execute("SELECT session_id, data FROM message LIMIT ?", (MAX_ROWS,)).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+        for session_id, raw in rows:
+            if not isinstance(raw, str) or len(raw) > 1 << 20:
+                continue
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(entry, dict) or not is_opencode_provider(_entry_provider(entry)):
+                continue
+            created = entry.get("time") if isinstance(entry.get("time"), dict) else {}
+            scan.add("opencode-v1", _entry_model(entry), day_from(created.get("created")),
+                     _v2_tokens(entry), f"{db.name}:{session_id}")
+
+
+def hermes_sources(scan: Scan) -> None:
+    home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    scan.source("hermes")
+    candidates = [home / "state.db"]
+    profiles = home / "profiles"
+    if profiles.is_dir():
+        candidates.extend(sorted(profiles.glob("*/state.db")))
+    for db in candidates:
+        if not db.is_file():
+            continue
+        try:
+            conn = sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)
+        except (OSError, sqlite3.Error):
+            continue
+        try:
+            conn.execute("PRAGMA query_only = ON")
+            rows = conn.execute(
+                "SELECT id, model, billing_provider, started_at, input_tokens, output_tokens, "
+                "cache_read_tokens, cache_write_tokens, reasoning_tokens FROM sessions LIMIT ?",
+                (MAX_ROWS,)).fetchall()
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+        for (session_id, model, provider, started, inp, out, cache_read, cache_write, reasoning) in rows:
+            if not is_opencode_provider(provider):
+                continue
+            tokens = {"input": int_or_zero(inp),
+                      "output": int_or_zero(out) + int_or_zero(reasoning),
+                      "cacheRead": int_or_zero(cache_read),
+                      "cacheWrite": int_or_zero(cache_write)}
+            scan.add("hermes", str(model or ""), day_from(started), tokens,
+                     f"hermes:{db.parent.name}:{session_id}")
+
+
+# ---------------------------------------------------------------------- main
+
+def main() -> int:
+    try:
+        scan = Scan()
+        for source in (jsonl_sources, opencode_v2, opencode_v1, hermes_sources):
+            try:
+                source(scan)
+            except Exception as error:  # noqa: BLE001 - one broken source must not blank the panel
+                print(f"opencode-usage: {source.__name__}: {type(error).__name__}: {error}",
+                      file=sys.stderr)
+        print(json.dumps(scan.record(), separators=(",", ":"), sort_keys=True))
+    except Exception as error:  # noqa: BLE001 - never leak a traceback to stdout
+        print(f"opencode-usage: {type(error).__name__}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

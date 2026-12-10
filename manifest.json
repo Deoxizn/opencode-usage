@@ -2,15 +2,15 @@
   "schemaVersion": 1,
   "id": "pizza.dirty.opencode-usage",
   "name": "OpenCode Go Usage",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Chris Rueber",
   "license": "MIT",
-  "description": "OpenCode Go allowance in the Omarchy bar: a custom OpenCode mark with meters for the 5-hour session, weekly, and monthly limits, plus a popup with percentages, reset countdowns, and local activity.",
+  "description": "OpenCode Go allowance in the Omarchy bar: a custom OpenCode mark with meters for the 5-hour session, weekly, and monthly limits, plus a popup with percentages, reset countdowns, local activity, and tokens by model.",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "Panel.qml" },
   "barWidget": {
     "displayName": "OpenCode Go Usage",
-    "description": "Bar pill with the OpenCode mark and three limit meters; click for percentages, reset times, Console budgets, and local activity.",
+    "description": "Bar pill with the OpenCode mark and three limit meters; click for percentages, reset times, Console budgets, local activity, and tokens by model.",
     "category": "AI",
     "aliases": ["opencode", "opencode-go", "opencode-usage", "go"],
     "allowMultiple": false,
@@ -27,6 +27,7 @@
       "criticalColor": "",
       "opencodeCommand": "",
       "showLocalStats": true,
+      "showModelBreakdown": true,
       "onRightClick": ""
     },
     "schema": [
@@ -113,6 +114,13 @@
         "label": "Show local activity in the popup",
         "defaultValue": true,
         "description": "Adds prompts, sessions, tokens, and estimated cost from your local OpenCode history (last 30 days)."
+      },
+      {
+        "key": "showModelBreakdown",
+        "type": "boolean",
+        "label": "Show tokens by model in the popup",
+        "defaultValue": true,
+        "description": "Adds a per-model token breakdown (donut + legend) from a scan of local session stores (opencode, omp, Hermes). No credentials are read."
       },
       {
         "key": "onRightClick",
